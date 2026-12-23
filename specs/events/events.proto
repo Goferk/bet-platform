@@ -1,0 +1,191 @@
+syntax = "proto3";
+
+package draftea.events.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Amounts are int64 minor units of `currency`. IDs are UUID strings.
+// Consumers must tolerate unknown fields, event types and enum values.
+
+// Topic wallet-events, key user_id. Exactly one event per ledger row.
+message WalletEvent {
+  string event_id = 1;
+  string user_id = 2;
+  string wallet_id = 3;
+  int64 seq = 4;                 // ledger sequence: +1 per event of a wallet
+  google.protobuf.Timestamp recorded_at = 5;
+  string currency = 6;
+  Balances change = 7;
+  Balances balance_after = 8;
+  Counterpart counterpart = 9;
+
+  oneof event {
+    DepositConfirmed deposit_confirmed = 20;
+    BetPlaced bet_placed = 21;
+    BetWon bet_won = 22;
+    BetLost bet_lost = 23;
+    BetVoided bet_voided = 24;
+    BetCorrected bet_corrected = 25;
+    HoldReleased hold_released = 26;
+    WithdrawalRequested withdrawal_requested = 27;
+    WithdrawalPaid withdrawal_paid = 28;
+    WithdrawalFailed withdrawal_failed = 29;
+    BalanceAdjusted balance_adjusted = 30;
+  }
+}
+
+message Balances {
+  int64 available = 1;
+  int64 in_play = 2;
+  int64 held = 3;
+  int64 withdrawing = 4;
+}
+
+enum Counterpart {
+  COUNTERPART_UNSPECIFIED = 0;
+  COUNTERPART_NONE = 1;
+  COUNTERPART_BANK = 2;
+  COUNTERPART_HOUSE = 3;
+}
+
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  OUTCOME_WON = 1;
+  OUTCOME_LOST = 2;
+  OUTCOME_VOIDED = 3;
+}
+
+enum VoidKind {
+  VOID_KIND_UNSPECIFIED = 0;
+  VOID_KIND_RESULT = 1;          // the provider voided it
+  VOID_KIND_LATE = 2;            // accepted after the market closed
+  VOID_KIND_MANUAL = 3;          // an administrator voided it
+}
+
+message BetRef {
+  string bet_id = 1;
+  string market_id = 2;
+  string selection_id = 3;
+  int64 stake = 4;
+  int64 odds_scaled = 5;
+  int64 payout = 6;              // promised at placement
+}
+
+message DepositConfirmed {
+  string deposit_id = 1;
+  string provider = 2;
+  string provider_reference = 3;
+}
+message BetPlaced {
+  BetRef bet = 1;
+}
+message BetWon {
+  BetRef bet = 1;
+  int64 result_version = 2;
+  google.protobuf.Timestamp release_at = 3;  // unset when nothing is held
+}
+message BetLost {
+  BetRef bet = 1;
+  int64 result_version = 2;
+}
+message BetVoided {
+  BetRef bet = 1;
+  VoidKind kind = 2;
+  int64 result_version = 3;      // set only for VOID_KIND_RESULT
+  google.protobuf.Timestamp release_at = 4;  // unset when nothing is held
+}
+message BetCorrected {
+  BetRef bet = 1;
+  Outcome previous = 2;
+  Outcome current = 3;
+  int64 result_version = 4;
+  google.protobuf.Timestamp release_at = 5;  // unset when nothing is held
+}
+message HoldReleased {
+  string hold_id = 1;
+  string bet_id = 2;
+}
+message WithdrawalRequested {
+  string withdrawal_id = 1;
+}
+message WithdrawalPaid {
+  string withdrawal_id = 1;
+}
+message WithdrawalFailed {
+  string withdrawal_id = 1;
+}
+
+message BalanceAdjusted {
+  string manual_change_id = 1;
+}
+
+// Topic wallet-alerts, key user_id. Not tied to a ledger row.
+message WalletAlert {
+  string event_id = 1;
+  string user_id = 2;
+  string wallet_id = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+
+  oneof alert {
+    WalletBlocked blocked = 20;
+    WalletUnblocked unblocked = 21;
+  }
+}
+message WalletBlocked {
+  Balances wallet = 1;           // the balances that disagree
+  Balances ledger = 2;
+}
+message WalletUnblocked {
+  string manual_change_id = 1;
+}
+
+// Topic market-events, key market_id.
+message MarketEvent {
+  string event_id = 1;
+  string market_id = 2;
+  int64 revision = 3;            // +1 per event of a market
+  google.protobuf.Timestamp recorded_at = 4;
+
+  oneof event {
+    MarketClosed closed = 20;
+    MarketCloseTimeMoved close_time_moved = 21;
+    MarketResolved resolved = 22;        // first result and every correction
+    MarketHoldChanged hold_changed = 23;
+    MarketResultRejected result_rejected = 24;
+    MarketFinalized finalized = 25;
+  }
+}
+
+message SelectionOutcome {
+  string selection_id = 1;
+  Outcome outcome = 2;
+}
+message MarketClosed {
+  google.protobuf.Timestamp close_time = 1;
+}
+message MarketCloseTimeMoved {
+  google.protobuf.Timestamp previous = 1;
+  google.protobuf.Timestamp current = 2;
+}
+message MarketResolved {
+  int64 result_version = 1;
+  bool is_correction = 2;
+  repeated SelectionOutcome outcomes = 3;
+}
+message MarketHoldChanged {
+  int32 previous_seconds = 1;
+  int32 current_seconds = 2;
+}
+message MarketResultRejected {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_LATE = 1;             // correction received after the cutoff
+    REASON_CONFLICT = 2;         // same version, different content
+  }
+  int64 result_version = 1;
+  Reason reason = 2;
+}
+// No outcome in this market can change any more, and all its money is released.
+message MarketFinalized {
+  int64 result_version = 1;
+}
